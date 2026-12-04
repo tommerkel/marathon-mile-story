@@ -52,6 +52,31 @@ export const LAYOUTS: { id: PosterLayout; label: string; hint: string }[] = [
 /** A city silhouette traced to one SVG path, drawn y-up from its baseline, `w` by `h` units. */
 export type Skyline = { w: number; h: number; d: string };
 
+export type PhotoStrength = "subtle" | "balanced" | "strong";
+
+/** How much of the poster colour is laid over the photo; more keeps the text easier to read. */
+export const PHOTO_WASH: Record<PhotoStrength, number> = { subtle: 0.8, balanced: 0.64, strong: 0.46 };
+
+export type PosterPhoto = {
+  image: CanvasImageSource;
+  width: number;
+  height: number;
+  strength: PhotoStrength;
+};
+
+/** The middle part of a photo that fills a `W` by `H` poster without stretching it. */
+export function coverCrop(
+  photoW: number,
+  photoH: number,
+  W: number,
+  H: number,
+): { x: number; y: number; w: number; h: number } {
+  const scale = Math.max(W / photoW, H / photoH);
+  const w = W / scale;
+  const h = H / scale;
+  return { x: (photoW - w) / 2, y: (photoH - h) / 2, w, h };
+}
+
 /** Where things landed on the last drawing, as fractions of the width and height. */
 export type PosterGeometry = { rows: { x: number; y: number }[] };
 
@@ -92,6 +117,8 @@ export type PosterModel = {
   transparent: boolean;
   /** Runs along the bottom edge, across the whole width. */
   skyline: Skyline | null;
+  /** The runner's own picture, filling the poster behind everything in the poster's colour. */
+  photo: PosterPhoto | null;
   showTimes: boolean;
   showFastest: boolean;
   distress: boolean;
@@ -572,6 +599,17 @@ export function drawPoster(
   if (!m.transparent) {
     ctx.fillStyle = m.palette.bg;
     ctx.fillRect(0, 0, W, H);
+    if (m.photo && m.photo.width > 0 && m.photo.height > 0) {
+      const c = coverCrop(m.photo.width, m.photo.height, W, H);
+      ctx.drawImage(m.photo.image, c.x, c.y, c.w, c.h, 0, 0, W, H);
+      // Recolour the photo in the poster colour, then wash it so the print stays readable.
+      ctx.globalCompositeOperation = "color";
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalCompositeOperation = "source-over";
+      ctx.globalAlpha = PHOTO_WASH[m.photo.strength];
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = 1;
+    }
     if (m.distress) fillNoise(ctx, W, H, u * 1.7, 0.07);
   }
   ctx.drawImage(layer, 0, 0);

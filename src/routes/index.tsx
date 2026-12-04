@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Download, Minus, Plus, Share2, Upload, X, ZoomIn } from "lucide-react";
+import { Download, ImagePlus, Minus, Plus, Share2, Upload, X, ZoomIn } from "lucide-react";
 
 import { loadPosterFonts, PosterCanvas } from "@/components/PosterCanvas";
 import { exampleTrack } from "@/lib/example-race";
@@ -9,6 +9,7 @@ import {
   FORMATS,
   LAYOUTS,
   PALETTES,
+  type PhotoStrength,
   type PosterLayout,
   type PosterModel,
   type Skyline,
@@ -219,6 +220,7 @@ function LayoutIcon({ id }: { id: PosterLayout }) {
 function Index() {
   const example = useMemo(() => exampleTrack(), []);
   const fileInput = useRef<HTMLInputElement>(null);
+  const photoInput = useRef<HTMLInputElement>(null);
   const stage = useRef<HTMLElement>(null);
   const focusKey = useRef(0);
   const nextMomentId = useRef(1);
@@ -247,6 +249,9 @@ function Index() {
   const [showFastest, setShowFastest] = useState(true);
   const [moments, setMoments] = useState<Moment[]>([]);
   const [transparent, setTransparent] = useState(false);
+  const [photo, setPhoto] = useState<{ image: ImageBitmap; name: string } | null>(null);
+  const [photoStrength, setPhotoStrength] = useState<PhotoStrength>("balanced");
+  const [photoError, setPhotoError] = useState("");
   const [skylineOn, setSkylineOn] = useState(false);
   const [skylineChoice, setSkylineChoice] = useState("");
   const [skyline, setSkyline] = useState<{ id: string; data: Skyline } | null>(null);
@@ -310,6 +315,9 @@ function Index() {
       layout,
       safe: format.safe,
       transparent,
+      photo: photo
+        ? { image: photo.image, width: photo.image.width, height: photo.image.height, strength: photoStrength }
+        : null,
       skyline: wantedSkyline && skyline?.id === wantedSkyline ? skyline.data : null,
       showTimes,
       showFastest,
@@ -318,7 +326,7 @@ function Index() {
       fastestRange: fastest >= 0 ? [fastest * step, (fastest + 1) * step] : null,
       palette,
     };
-  }, [track, example, unit, finishSeconds, race, day, headline, name, bib, moments, layout, format, transparent, wantedSkyline, skyline, showTimes, showFastest, distress, showRoute, palette]);
+  }, [track, example, unit, finishSeconds, race, day, headline, name, bib, moments, layout, format, transparent, photo, photoStrength, wantedSkyline, skyline, showTimes, showFastest, distress, showRoute, palette]);
 
   async function addFile(file: File | undefined) {
     if (!file) return;
@@ -339,6 +347,28 @@ function Index() {
         e instanceof RaceFileError ? e.message : "We couldn't read that file. Please add a GPX or TCX file.",
       );
     }
+  }
+
+  async function addPhoto(file: File | undefined) {
+    if (!file) return;
+    setPhotoError("");
+    try {
+      // Read in the browser only, like the race file; the photo is never uploaded.
+      const image = await createImageBitmap(file);
+      setPhoto((old) => {
+        old?.image.close();
+        return { image, name: file.name };
+      });
+    } catch {
+      setPhotoError("We couldn't open that picture. Please try a JPG or PNG photo.");
+    }
+  }
+
+  function removePhoto() {
+    setPhoto((old) => {
+      old?.image.close();
+      return null;
+    });
   }
 
   async function renderPng(): Promise<File> {
@@ -856,6 +886,66 @@ function Index() {
                       onChange={setShowFastest}
                     />
                   </div>
+                </Group>
+
+                <Group title="Your photo">
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => photoInput.current?.click()}
+                      className="inline-flex h-11 items-center gap-2 rounded-full border border-input px-4 text-sm font-medium transition-colors hover:bg-secondary"
+                    >
+                      <ImagePlus className="size-4" aria-hidden />
+                      {photo ? "Change photo" : "Add a photo"}
+                    </button>
+                    <p className="min-w-0 truncate text-sm text-muted-foreground">{photo?.name ?? ""}</p>
+                    {photo && (
+                      <button
+                        type="button"
+                        aria-label="Remove the photo"
+                        onClick={removePhoto}
+                        className="flex size-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                      >
+                        <X className="size-4" aria-hidden />
+                      </button>
+                    )}
+                    <input
+                      ref={photoInput}
+                      type="file"
+                      accept="image/*"
+                      aria-label="Photo from the event"
+                      className="sr-only"
+                      onChange={(e) => {
+                        void addPhoto(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
+                    />
+                  </div>
+                  {photoError && (
+                    <p role="alert" className="mt-3 text-sm font-medium text-destructive">
+                      {photoError}
+                    </p>
+                  )}
+                  {photo && (
+                    <div className="mt-4">
+                      <FieldLabel>How much the photo shows</FieldLabel>
+                      <Choice
+                        label="How much the photo shows"
+                        value={photoStrength}
+                        onChange={setPhotoStrength}
+                        options={[
+                          { value: "subtle", label: "Subtle" },
+                          { value: "balanced", label: "Balanced" },
+                          { value: "strong", label: "Strong" },
+                        ]}
+                      />
+                    </div>
+                  )}
+                  <p className="mt-3 text-sm text-muted-foreground">
+                    {photo && transparent
+                      ? "The photo is hidden while the transparent background is on."
+                      : "A picture from race day fills the poster behind your splits, tinted in the poster color. It stays on your device and is never uploaded."}
+                  </p>
                 </Group>
 
                 <Group title="Background">
