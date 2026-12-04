@@ -28,3 +28,9 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- The poster is drawn by one canvas function (`drawPoster` in `src/lib/poster.ts`) used for both the on-screen preview and the PNG export, laid out in units relative to the canvas width. Why: the download must match the preview at any size or shape.
+- Race files are parsed in the browser only (`src/lib/race-file.ts`); nothing is uploaded. Why: no backend is needed and files stay private.
+- Split maths lives in `src/lib/splits.ts` with tests in `src/test/splits.test.ts`. Why: unit switching and marathon-distance scaling are rules the owner cares about.
