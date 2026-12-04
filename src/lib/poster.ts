@@ -123,8 +123,6 @@ export type PosterModel = {
   showFastest: boolean;
   distress: boolean;
   route: RoutePoint[] | null;
-  /** Stretch of the course, in metres, covered by the fastest split. */
-  fastestRange: [number, number] | null;
   palette: Palette;
 };
 
@@ -254,26 +252,6 @@ function drawRoute(
   g.beginPath();
   route.forEach((p, i) => (i === 0 ? g.moveTo(px(p), py(p)) : g.lineTo(px(p), py(p))));
   g.stroke();
-
-  if (m.showFastest && m.fastestRange) {
-    const [from, to] = m.fastestRange;
-    const seg = route.filter((p) => p.d >= from && p.d <= to);
-    if (seg.length > 1) {
-      // Cut the base line away first so the accent is not mixed with ink underneath.
-      g.save();
-      g.globalCompositeOperation = "destination-out";
-      g.lineWidth = 6 * u * weight;
-      g.beginPath();
-      seg.forEach((p, i) => (i === 0 ? g.moveTo(px(p), py(p)) : g.lineTo(px(p), py(p))));
-      g.stroke();
-      g.restore();
-      g.strokeStyle = m.palette.accent;
-      g.lineWidth = 6 * u * weight;
-      g.beginPath();
-      seg.forEach((p, i) => (i === 0 ? g.moveTo(px(p), py(p)) : g.lineTo(px(p), py(p))));
-      g.stroke();
-    }
-  }
 
   const start = route[0];
   const end = route[route.length - 1];

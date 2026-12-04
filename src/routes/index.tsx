@@ -323,7 +323,6 @@ function Index() {
       showFastest,
       distress,
       route: showRoute ? projectRoute(source, scale) : null,
-      fastestRange: fastest >= 0 ? [fastest * step, (fastest + 1) * step] : null,
       palette,
     };
   }, [track, example, unit, finishSeconds, race, day, headline, name, bib, moments, layout, format, transparent, photo, photoStrength, wantedSkyline, skyline, showTimes, showFastest, distress, showRoute, palette]);
@@ -886,6 +885,9 @@ function Index() {
                       onChange={setShowFastest}
                     />
                   </div>
+                  <p className="mt-3 text-sm text-muted-foreground">
+                    This changes only the split bar. The route always stays one color.
+                  </p>
                 </Group>
 
                 <Group title="Your photo">
