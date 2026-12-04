@@ -34,6 +34,7 @@
   --font-display: "Archivo", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   --color-stage: var(--stage);
+  --color-checker: var(--checker);
   --color-brand-foreground: var(--brand-foreground);
   --color-brand: var(--brand);
   --shadow-poster: var(--poster-shadow);
@@ -86,6 +87,7 @@
   --brand: oklch(0.91 0.2 122);
   --brand-foreground: oklch(0.2 0.03 122);
   --stage: oklch(0.145 0.008 255);
+  --checker: oklch(0.36 0.012 255);
   --poster-shadow: 0 40px 80px -24px oklch(0 0 0 / 0.7), 0 10px 24px -10px oklch(0 0 0 / 0.55);
   --background: oklch(0.185 0.009 255);
   --foreground: oklch(0.955 0.006 100);
@@ -167,4 +169,11 @@
     color: var(--color-foreground);
     font-family: var(--font-sans);
   }
+}
+
+/* Grey squares behind a poster with no background colour, as image editors show transparency. */
+@utility poster-checker {
+  background-color: var(--color-secondary);
+  background-image: repeating-conic-gradient(var(--color-checker) 0 25%, transparent 0 50%);
+  background-size: 24px 24px;
 }

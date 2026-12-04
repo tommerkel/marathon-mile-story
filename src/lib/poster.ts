@@ -40,13 +40,26 @@ export const FORMATS: PosterFormat[] = [
 ];
 
 /** How the route and the splits share the poster. */
-export type PosterLayout = "splits" | "balanced" | "route";
+export type PosterLayout = "splits" | "balanced" | "route" | "backdrop";
 
 export const LAYOUTS: { id: PosterLayout; label: string; hint: string }[] = [
   { id: "splits", label: "Splits first", hint: "Tall splits, small route beside your time" },
   { id: "balanced", label: "Half and half", hint: "Route across the middle, splits below" },
   { id: "route", label: "Route first", hint: "Big route, splits in two short columns" },
+  { id: "backdrop", label: "Route behind", hint: "Large see-through route behind the splits" },
 ];
+
+/** A city silhouette traced to one SVG path, drawn y-up from its baseline, `w` by `h` units. */
+export type Skyline = { w: number; h: number; d: string };
+
+/** Where things landed on the last drawing, as fractions of the width and height. */
+export type PosterGeometry = { rows: { x: number; y: number }[] };
+
+/** Height the skyline takes at the bottom edge of a poster `W` wide. */
+export function skylineHeight(W: number, skyline: Skyline | null): number {
+  if (!skyline || skyline.w <= 0) return 0;
+  return Math.min((W * skyline.h) / skyline.w, W * 0.24);
+}
 
 /** Top and bottom edge of everything drawn in ink; only the background colour goes beyond. */
 export function contentBounds(W: number, H: number, safe?: SafeArea): { top: number; bottom: number } {
@@ -75,6 +88,10 @@ export type PosterModel = {
   notes: string[];
   layout: PosterLayout;
   safe: SafeArea | undefined;
+  /** No background colour: the PNG keeps only the ink, to sit on a photo. */
+  transparent: boolean;
+  /** Runs along the bottom edge, across the whole width. */
+  skyline: Skyline | null;
   showTimes: boolean;
   showFastest: boolean;
   distress: boolean;
@@ -259,6 +276,7 @@ function drawRows(
   u: number,
   col: { x: number; w: number; top: number; rowH: number; from: number; to: number; labelW: number },
   pace: { slow: number; fast: number },
+  rows: { x: number; y: number }[],
 ) {
   const { ink, accent } = m.palette;
   const { rowH } = col;
@@ -273,6 +291,7 @@ function drawRows(
     const s = m.splits[i];
     if (!s) continue;
     const yc = col.top + (i - col.from + 0.5) * rowH;
+    rows[i] = { x: barX, y: yc };
     const norm =
       pace.slow - pace.fast < 0.5
         ? 0.65
@@ -341,13 +360,18 @@ function drawRows(
   g.fillStyle = ink;
 }
 
-function drawInk(g: CanvasRenderingContext2D, W: number, H: number, m: PosterModel) {
+function drawInk(g: CanvasRenderingContext2D, W: number, H: number, m: PosterModel): PosterGeometry {
   const u = W / 1000;
   const mx = 92 * u;
   const innerW = W - mx * 2;
   const right = mx + innerW;
   const { ink } = m.palette;
-  const { top, bottom } = contentBounds(W, H, m.safe);
+  const bounds = contentBounds(W, H, m.safe);
+  const top = bounds.top;
+  // The skyline is decoration: it may sit in the safe area, and pushes the text up only when taller.
+  const skyH = skylineHeight(W, m.skyline);
+  const bottom = skyH > 0 ? Math.min(bounds.bottom, H - skyH - 34 * u) : bounds.bottom;
+  const rows: { x: number; y: number }[] = [];
   g.fillStyle = ink;
   g.textBaseline = "alphabetic";
 
@@ -383,8 +407,15 @@ function drawInk(g: CanvasRenderingContext2D, W: number, H: number, m: PosterMod
   let rowsTop = 0;
   let cols = 1;
   let routeBox: { x: number; y: number; w: number; h: number } | null = null;
+  let backdropBox: { x: number; y: number; w: number; h: number } | null = null;
 
-  if (layout === "splits") {
+  if (layout === "backdrop") {
+    rowH = n > 0 ? Math.min(30 * u, avail / n) : 0;
+    const extra = Math.max(0, avail - rowH * n);
+    rowsTop = headerTop + headerH + gap + extra * 0.4;
+    const y = headerTop + headerH + gap * 0.4;
+    backdropBox = { x: mx, y, w: innerW, h: footerTop - gap * 0.4 - y };
+  } else if (layout === "splits") {
     rowH = n > 0 ? Math.min(30 * u, avail / n) : 0;
     const extra = Math.max(0, avail - rowH * n);
     const grow = hasRoute ? Math.min(extra, n > 0 ? 340 * u : extra) : Math.min(extra * 0.25, 50 * u);
@@ -443,6 +474,22 @@ function drawInk(g: CanvasRenderingContext2D, W: number, H: number, m: PosterMod
     g.fillStyle = ink;
   }
 
+  if (backdropBox) {
+    // Drawn on its own sheet first so the whole route fades evenly, then laid under the splits.
+    const sheet = document.createElement("canvas");
+    sheet.width = W;
+    sheet.height = H;
+    const sg = sheet.getContext("2d");
+    if (sg) {
+      drawRoute(sg, m, backdropBox, u, "center", 2.1);
+      g.save();
+      g.globalAlpha = 0.5;
+      g.drawImage(sheet, 0, 0);
+      g.restore();
+    }
+    g.fillStyle = ink;
+  }
+
   // Splits
   if (n > 0) {
     const whole = m.splits.filter((s) => !s.partial);
@@ -452,14 +499,14 @@ function drawInk(g: CanvasRenderingContext2D, W: number, H: number, m: PosterMod
       fast: Math.min(...ref.map((s) => s.pace)),
     };
     if (cols === 1) {
-      drawRows(g, m, u, { x: mx, w: innerW, top: rowsTop, rowH, from: 0, to: n, labelW: 54 * u }, pace);
+      drawRows(g, m, u, { x: mx, w: innerW, top: rowsTop, rowH, from: 0, to: n, labelW: 54 * u }, pace, rows);
     } else {
       const colGap = 44 * u;
       const cw = (innerW - colGap) / 2;
       const half = Math.ceil(n / 2);
       const labelW = 42 * u;
-      drawRows(g, m, u, { x: mx, w: cw, top: rowsTop, rowH, from: 0, to: half, labelW }, pace);
-      drawRows(g, m, u, { x: mx + cw + colGap, w: cw, top: rowsTop, rowH, from: half, to: n, labelW }, pace);
+      drawRows(g, m, u, { x: mx, w: cw, top: rowsTop, rowH, from: 0, to: half, labelW }, pace, rows);
+      drawRows(g, m, u, { x: mx + cw + colGap, w: cw, top: rowsTop, rowH, from: half, to: n, labelW }, pace, rows);
     }
   }
 
@@ -480,22 +527,41 @@ function drawInk(g: CanvasRenderingContext2D, W: number, H: number, m: PosterMod
   g.textAlign = "right";
   g.fillText(m.distance.toUpperCase(), right, footerTop + 56 * u);
   g.textAlign = "left";
+
+  if (m.skyline && skyH > 0) {
+    const sky = m.skyline;
+    g.save();
+    g.translate(-1, H - skyH);
+    g.scale((W + 2) / sky.w, skyH / sky.h);
+    g.translate(0, sky.h);
+    g.scale(1, -1);
+    g.fill(new Path2D(sky.d));
+    g.restore();
+  }
+
+  return { rows: rows.map((r) => ({ x: r.x / W, y: r.y / H })) };
 }
 
 /** Draws the whole poster. The on-screen preview and the PNG export both come from here. */
-export function drawPoster(canvas: HTMLCanvasElement, W: number, H: number, m: PosterModel) {
+export function drawPoster(
+  canvas: HTMLCanvasElement,
+  W: number,
+  H: number,
+  m: PosterModel,
+): PosterGeometry {
+  const none: PosterGeometry = { rows: [] };
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  if (!ctx) return none;
   const u = W / 1000;
 
   const layer = document.createElement("canvas");
   layer.width = W;
   layer.height = H;
   const g = layer.getContext("2d");
-  if (!g) return;
-  drawInk(g, W, H, m);
+  if (!g) return none;
+  const geometry = drawInk(g, W, H, m);
   if (m.distress) {
     g.globalCompositeOperation = "destination-out";
     fillNoise(g, W, H, u * 1.15, 0.48);
@@ -503,8 +569,11 @@ export function drawPoster(canvas: HTMLCanvasElement, W: number, H: number, m: P
     g.globalCompositeOperation = "source-over";
   }
 
-  ctx.fillStyle = m.palette.bg;
-  ctx.fillRect(0, 0, W, H);
-  if (m.distress) fillNoise(ctx, W, H, u * 1.7, 0.07);
+  if (!m.transparent) {
+    ctx.fillStyle = m.palette.bg;
+    ctx.fillRect(0, 0, W, H);
+    if (m.distress) fillNoise(ctx, W, H, u * 1.7, 0.07);
+  }
   ctx.drawImage(layer, 0, 0);
+  return geometry;
 }

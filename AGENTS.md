@@ -34,7 +34,9 @@ use the editor.
 - The poster is drawn by one canvas function (`drawPoster` in `src/lib/poster.ts`) used for both the on-screen preview and the PNG export, laid out in units relative to the canvas width. Why: the download must match the preview at any size or shape.
 - Race files are parsed in the browser only (`src/lib/race-file.ts`); nothing is uploaded. Why: no backend is needed and files stay private.
 - Split maths lives in `src/lib/splits.ts` with tests in `src/test/splits.test.ts`. Why: unit switching and marathon-distance scaling are rules the owner cares about.
-- Poster shapes, their safe areas and the layouts are data in `src/lib/poster.ts` (`FORMATS`, `LAYOUTS`), and all ink is placed inside `contentBounds`. Why: a new shape or safe-area change must not need layout code edits, and nothing may land under an app's own buttons.
+- Poster shapes, their safe areas and the layouts are data in `src/lib/poster.ts` (`FORMATS`, `LAYOUTS`), and all text and data are placed inside `contentBounds`; only the background and the skyline go beyond it. Why: a new shape or safe-area change must not need layout code edits, and nothing a viewer must read may land under an app's own buttons.
 - Notes on splits are stored per unit (`Moment` in `src/lib/splits.ts`) and mapped with `notesForSplits`. Why: mile 18 and kilometre 18 are different places, so notes never carry across a unit switch.
 - The page is dark only: colours are set once in `:root` in `src/styles.css`. Why: the poster stage is designed for a dark surround; there is no light theme to keep in sync.
+- City skylines are traced silhouettes, one JSON path per city in `src/assets/skylines/`, listed in `src/lib/skylines.ts` and loaded on demand with `import.meta.glob`. Why: together they are large, and a visitor needs at most one.
+- `drawPoster` returns where each split row landed; the preview uses that to zoom to a split. Why: the page must never re-derive poster layout on its own.
 

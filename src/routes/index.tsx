@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Download, Plus, Share2, Upload, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Download, Minus, Plus, Share2, Upload, X, ZoomIn } from "lucide-react";
 
 import { loadPosterFonts, PosterCanvas } from "@/components/PosterCanvas";
 import { exampleTrack } from "@/lib/example-race";
@@ -11,6 +11,7 @@ import {
   PALETTES,
   type PosterLayout,
   type PosterModel,
+  type Skyline,
 } from "@/lib/poster";
 import { parseRaceFile, projectRoute, RaceFileError, type Track } from "@/lib/race-file";
 import {
@@ -27,6 +28,7 @@ import {
   type Sample,
   type Unit,
 } from "@/lib/splits";
+import { loadSkyline, SKYLINE_CITIES, skylineCityFor } from "@/lib/skylines";
 import { cn } from "@/lib/utils";
 
 const TITLE = "Design Your Marathon Splits Poster";
@@ -87,6 +89,9 @@ function slug(text: string): string {
 
 const MOMENT_IDEAS = ["Water break", "Hit the wall", "Saw my family", "Kissed my husband", "Second wind"];
 const MAX_MOMENTS = 8;
+const ZOOMS = [1, 1.5, 2, 3, 4];
+/** How far the poster zooms in when a moment asks to be shown. */
+const MOMENT_ZOOM = 3;
 
 type Tab = "race" | "design" | "moments";
 
@@ -195,6 +200,12 @@ function LayoutIcon({ id }: { id: PosterLayout }) {
           {[30, 34, 38, 42].map((y, i) => line(5, y, [22, 16, 25, 19][i] ?? 16))}
         </>
       )}
+      {id === "backdrop" && (
+        <>
+          <g opacity="0.45">{route("M6 38 l6 -20 l7 11 l6 -15 l5 10", 2.4)}</g>
+          {[17, 21, 25, 29, 33, 37, 41].map((y, i) => line(5, y, [22, 16, 25, 19, 13, 21, 17][i] ?? 16))}
+        </>
+      )}
       {id === "route" && (
         <>
           {route("M7 30 l5 -13 l7 8 l6 -11 l5 7", 2)}
@@ -208,6 +219,8 @@ function LayoutIcon({ id }: { id: PosterLayout }) {
 function Index() {
   const example = useMemo(() => exampleTrack(), []);
   const fileInput = useRef<HTMLInputElement>(null);
+  const stage = useRef<HTMLElement>(null);
+  const focusKey = useRef(0);
   const nextMomentId = useRef(1);
 
   const [tab, setTab] = useState<Tab>("race");
@@ -233,6 +246,12 @@ function Index() {
   const [showTimes, setShowTimes] = useState(true);
   const [showFastest, setShowFastest] = useState(true);
   const [moments, setMoments] = useState<Moment[]>([]);
+  const [transparent, setTransparent] = useState(false);
+  const [skylineOn, setSkylineOn] = useState(false);
+  const [skylineChoice, setSkylineChoice] = useState("");
+  const [skyline, setSkyline] = useState<{ id: string; data: Skyline } | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [focus, setFocus] = useState<{ split: number; key: number } | null>(null);
 
   const [busy, setBusy] = useState<"" | "download" | "share">("");
   const [notice, setNotice] = useState("");
@@ -242,6 +261,20 @@ function Index() {
   const finishSeconds = parseClock(finish);
   const finishInvalid = finish.trim() !== "" && finishSeconds == null;
   const needsFinish = !!track && !track.hasTime;
+  // The city follows the race name until the visitor picks one themselves.
+  const skylineCity = skylineChoice || skylineCityFor(race) || "";
+  const wantedSkyline = skylineOn ? skylineCity : "";
+
+  useEffect(() => {
+    if (!wantedSkyline) return;
+    let live = true;
+    void loadSkyline(wantedSkyline).then((data) => {
+      if (live && data) setSkyline({ id: wantedSkyline, data });
+    });
+    return () => {
+      live = false;
+    };
+  }, [wantedSkyline]);
 
   const model = useMemo<PosterModel>(() => {
     const source = track ?? example;
@@ -276,6 +309,8 @@ function Index() {
       notes: notesForSplits(moments, unit, splits.length),
       layout,
       safe: format.safe,
+      transparent,
+      skyline: wantedSkyline && skyline?.id === wantedSkyline ? skyline.data : null,
       showTimes,
       showFastest,
       distress,
@@ -283,7 +318,7 @@ function Index() {
       fastestRange: fastest >= 0 ? [fastest * step, (fastest + 1) * step] : null,
       palette,
     };
-  }, [track, example, unit, finishSeconds, race, day, headline, name, bib, moments, layout, format, showTimes, showFastest, distress, showRoute, palette]);
+  }, [track, example, unit, finishSeconds, race, day, headline, name, bib, moments, layout, format, transparent, wantedSkyline, skyline, showTimes, showFastest, distress, showRoute, palette]);
 
   async function addFile(file: File | undefined) {
     if (!file) return;
@@ -363,6 +398,15 @@ function Index() {
   const shown = moments.filter((m) => m.unit === unit);
   const otherUnitCount = moments.length - shown.length;
 
+  function showSplit(split: number, zoomIn: boolean) {
+    if (!zoomIn && zoom <= 1) return;
+    if (zoomIn) {
+      setZoom((z) => Math.max(z, MOMENT_ZOOM));
+      stage.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+    setFocus({ split, key: ++focusKey.current });
+  }
+
   function addMoment(text = "") {
     if (shown.length >= MAX_MOMENTS || model.splits.length === 0) return;
     const taken = new Set(shown.map((m) => m.split));
@@ -376,10 +420,18 @@ function Index() {
       }
     }
     setMoments((list) => [...list, { id: nextMomentId.current++, unit, split, text }]);
+    showSplit(split, false);
   }
 
   function changeMoment(id: number, patch: Partial<Pick<Moment, "split" | "text">>) {
     setMoments((list) => list.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+    if (patch.split != null) showSplit(patch.split, false);
+  }
+
+  const zoomIndex = ZOOMS.indexOf(zoom);
+  function stepZoom(by: number) {
+    const next = ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, (zoomIndex < 0 ? 0 : zoomIndex) + by))];
+    if (next) setZoom(next);
   }
 
   const ready = !!track && model.splits.length > 0;
@@ -430,8 +482,9 @@ function Index() {
 
       <main className="lg:grid lg:grid-cols-[27rem_minmax(0,1fr)]">
         <section
+          ref={stage}
           aria-label="Poster preview"
-          className="flex flex-col items-center justify-center gap-4 bg-stage px-4 py-6 transition-colors lg:sticky lg:top-14 lg:order-2 lg:h-[calc(100vh-3.5rem)] lg:px-10"
+          className="scroll-mt-14 flex flex-col items-center justify-center gap-4 bg-stage px-4 py-6 transition-colors lg:sticky lg:top-14 lg:order-2 lg:h-[calc(100vh-3.5rem)] lg:px-10"
           style={{
             backgroundImage: `radial-gradient(ellipse at 50% 40%, color-mix(in oklab, ${palette.bg} 26%, transparent), transparent 70%)`,
           }}
@@ -441,16 +494,50 @@ function Index() {
             ratio={format.height / format.width}
             label={track ? `Your poster: ${caption}` : "An example splits poster"}
             className="max-h-[68vh] lg:max-h-[calc(100vh-14rem)]"
+            zoom={zoom}
+            focus={focus}
           />
           <div className="flex flex-col items-center gap-2">
-            <Choice
-              label="Shape"
-              value={format.id}
-              onChange={setFormatId}
-              options={FORMATS.map((f) => ({ value: f.id, label: f.label }))}
-            />
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Choice
+                label="Shape"
+                value={format.id}
+                onChange={setFormatId}
+                options={FORMATS.map((f) => ({ value: f.id, label: f.label }))}
+              />
+              <div role="group" aria-label="Zoom" className="inline-flex items-center rounded-full bg-secondary p-1">
+                <button
+                  type="button"
+                  aria-label="Zoom out"
+                  disabled={zoom <= 1}
+                  onClick={() => stepZoom(-1)}
+                  className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+                >
+                  <Minus className="size-4" aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Show the whole poster"
+                  onClick={() => setZoom(1)}
+                  className="min-w-12 rounded-full px-1 font-mono text-xs text-foreground"
+                >
+                  {Math.round(zoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  aria-label="Zoom in"
+                  disabled={zoom >= (ZOOMS[ZOOMS.length - 1] ?? 4)}
+                  onClick={() => stepZoom(1)}
+                  className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+                >
+                  <Plus className="size-4" aria-hidden />
+                </button>
+              </div>
+            </div>
             <p className="text-center font-mono text-xs text-muted-foreground">
               PNG · {format.width} × {format.height} px
+              {transparent ? " · no background" : ""}
+              {zoom > 1 ? " · drag the poster to move around" : ""}
               {format.safe ? " · top and bottom kept clear for Instagram's buttons" : ""}
             </p>
             <p role="status" className="text-center text-sm text-foreground/85">
@@ -698,7 +785,7 @@ function Index() {
             {tab === "design" && (
               <>
                 <Group title="Layout">
-                  <div role="group" aria-label="Layout" className="grid grid-cols-3 gap-2">
+                  <div role="group" aria-label="Layout" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                     {LAYOUTS.map((l) => (
                       <button
                         key={l.id}
@@ -707,7 +794,7 @@ function Index() {
                         title={l.hint}
                         onClick={() => setLayout(l.id)}
                         className={cn(
-                          "flex flex-col items-center gap-2 rounded-lg border px-2 py-3 text-sm font-medium transition-colors",
+                          "flex flex-col items-center gap-2 rounded-lg border px-1 py-3 text-xs font-medium transition-colors",
                           layout === l.id
                             ? "border-brand bg-card text-foreground"
                             : "border-border text-muted-foreground hover:text-foreground",
@@ -770,6 +857,42 @@ function Index() {
                     />
                   </div>
                 </Group>
+
+                <Group title="Background">
+                  <Toggle label="Transparent background" on={transparent} onChange={setTransparent} />
+                  <p className="text-sm text-muted-foreground">
+                    {transparent
+                      ? "The PNG has no background color, only the print, so you can lay it over a photo. The grey squares are not part of the image."
+                      : "Turn on to get the print without the background color, ready to lay over a photo."}
+                  </p>
+                </Group>
+
+                <Group title="City skyline">
+                  <Toggle label="Skyline along the bottom" on={skylineOn} onChange={setSkylineOn} />
+                  {skylineOn && (
+                    <div className="mt-2">
+                      <FieldLabel htmlFor="skyline-city">City</FieldLabel>
+                      <select
+                        id="skyline-city"
+                        value={skylineCity}
+                        onChange={(e) => setSkylineChoice(e.target.value)}
+                        className={cn(inputClass, "px-2")}
+                      >
+                        {!skylineCity && <option value="">Choose a city</option>}
+                        {SKYLINE_CITIES.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-2 text-sm text-muted-foreground">
+                        {skylineCity
+                          ? "The skyline runs across the whole width at the bottom edge."
+                          : "We couldn't tell the city from your race name. Pick the one you ran in."}
+                      </p>
+                    </div>
+                  )}
+                </Group>
               </>
             )}
 
@@ -777,13 +900,14 @@ function Index() {
               <Group title="Moments on your splits">
                 <p className="mb-4 text-sm text-muted-foreground">
                   Write a few words on the {unitWord.toLowerCase()}s where something happened. They are
-                  printed on that {unitWord.toLowerCase()}'s bar.
+                  printed on that {unitWord.toLowerCase()}'s bar. Tap the magnifier beside a moment to zoom in
+                  on it.
                 </p>
 
                 {shown.length > 0 && (
                   <ul className="mb-4 space-y-2">
                     {shown.map((m) => (
-                      <li key={m.id} className="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] items-center gap-2">
+                      <li key={m.id} className="grid grid-cols-[6.5rem_minmax(0,1fr)_auto_auto] items-center gap-1.5">
                         <select
                           aria-label={unitWord}
                           value={m.split}
@@ -806,9 +930,18 @@ function Index() {
                         />
                         <button
                           type="button"
+                          aria-label={`Show ${unitWord.toLowerCase()} ${model.splits[m.split]?.label ?? ""} on the poster`}
+                          title="Show on the poster"
+                          onClick={() => showSplit(m.split, true)}
+                          className="flex size-10 items-center justify-center rounded-md text-brand transition-colors hover:bg-secondary"
+                        >
+                          <ZoomIn className="size-4" aria-hidden />
+                        </button>
+                        <button
+                          type="button"
                           aria-label="Remove this moment"
                           onClick={() => setMoments((list) => list.filter((x) => x.id !== m.id))}
-                          className="flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                          className="flex size-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
                         >
                           <X className="size-4" aria-hidden />
                         </button>
