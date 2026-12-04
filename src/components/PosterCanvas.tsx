@@ -11,11 +11,13 @@ export function PosterCanvas({
   model,
   ratio,
   label,
+  className,
 }: {
   model: PosterModel;
   /** Height divided by width. */
   ratio: number;
   label: string;
+  className?: string;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [fontsReady, setFontsReady] = useState(false);
@@ -44,7 +46,7 @@ export function PosterCanvas({
       data-ready={fontsReady ? "true" : "false"}
       width={PREVIEW_WIDTH}
       height={Math.round(PREVIEW_WIDTH * ratio)}
-      className="block h-auto max-h-[calc(100vh-10rem)] w-auto max-w-full shadow-poster"
+      className={`block h-auto w-auto max-w-full shadow-poster ${className ?? "max-h-[calc(100vh-10rem)]"}`}
     />
   );
 }

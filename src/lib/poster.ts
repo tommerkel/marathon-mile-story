@@ -22,17 +22,46 @@ export const PALETTES: Palette[] = [
   { id: "blush", name: "Blush", tone: "light", bg: "#f1d3cb", ink: "#3a1d2c", accent: "#2450d4" },
 ];
 
-export type PosterFormat = { id: string; label: string; width: number; height: number };
+/** Share of the height, top and bottom, that apps cover with their own buttons and captions. */
+export type SafeArea = { top: number; bottom: number };
+
+export type PosterFormat = {
+  id: string;
+  label: string;
+  width: number;
+  height: number;
+  safe?: SafeArea | undefined;
+};
 
 export const FORMATS: PosterFormat[] = [
   { id: "poster", label: "Poster 3:4", width: 3000, height: 4000 },
   { id: "post", label: "Post 4:5", width: 2400, height: 3000 },
-  { id: "story", label: "Story 9:16", width: 2160, height: 3840 },
+  { id: "story", label: "Story 9:16", width: 2160, height: 3840, safe: { top: 0.14, bottom: 0.18 } },
 ];
+
+/** How the route and the splits share the poster. */
+export type PosterLayout = "splits" | "balanced" | "route";
+
+export const LAYOUTS: { id: PosterLayout; label: string; hint: string }[] = [
+  { id: "splits", label: "Splits first", hint: "Tall splits, small route beside your time" },
+  { id: "balanced", label: "Half and half", hint: "Route across the middle, splits below" },
+  { id: "route", label: "Route first", hint: "Big route, splits in two short columns" },
+];
+
+/** Top and bottom edge of everything drawn in ink; only the background colour goes beyond. */
+export function contentBounds(W: number, H: number, safe?: SafeArea): { top: number; bottom: number } {
+  const u = W / 1000;
+  return {
+    top: Math.max(96 * u, H * 0.068, safe ? H * safe.top : 0),
+    bottom: H - Math.max(84 * u, H * 0.058, safe ? H * safe.bottom : 0),
+  };
+}
 
 export type PosterModel = {
   title: string;
   name: string;
+  /** Race number; empty when the runner gave none. */
+  bib: string;
   time: string;
   footer: string;
   footerSub: string;
@@ -42,6 +71,10 @@ export type PosterModel = {
   fastest: number;
   /** Labels on the bars; one per split. */
   splitLabels: string[];
+  /** Runner's note per split ("Water break"); empty where there is none. */
+  notes: string[];
+  layout: PosterLayout;
+  safe: SafeArea | undefined;
   showTimes: boolean;
   showFastest: boolean;
   distress: boolean;
@@ -109,9 +142,16 @@ function fillNoise(g: CanvasRenderingContext2D, W: number, H: number, scale: num
   g.restore();
 }
 
-function drawBar(g: CanvasRenderingContext2D, x: number, yc: number, len: number, h: number) {
+function drawBar(
+  g: CanvasRenderingContext2D,
+  x: number,
+  yc: number,
+  len: number,
+  h: number,
+  solidLen?: number,
+) {
   const top = yc - h / 2;
-  const solid = len * 0.36;
+  const solid = Math.min(len, solidLen ?? len * 0.36);
   g.save();
   g.beginPath();
   g.rect(x, top, len, h);
@@ -119,7 +159,7 @@ function drawBar(g: CanvasRenderingContext2D, x: number, yc: number, len: number
   g.fillRect(x, top, solid, h);
   const s = h / 3;
   const stepX = s * 0.87;
-  const fade = len - solid;
+  const fade = Math.max(len - solid, 1e-6);
   g.beginPath();
   let col = 0;
   for (let cx = x + solid; cx < x + len + s; cx += stepX, col++) {
@@ -142,6 +182,8 @@ function drawRoute(
   m: PosterModel,
   box: { x: number; y: number; w: number; h: number },
   u: number,
+  align: "right" | "center",
+  weight: number,
 ) {
   const route = m.route;
   if (!route || route.length < 2) return;
@@ -152,12 +194,11 @@ function drawRoute(
     minY = Math.min(minY, p.y);
     maxY = Math.max(maxY, p.y);
   }
-  const pad = 10 * u;
+  const pad = 10 * u * weight;
   const rw = Math.max(maxX - minX, 1e-9);
   const rh = Math.max(maxY - minY, 1e-9);
   const k = Math.min((box.w - pad * 2) / rw, (box.h - pad * 2) / rh);
-  // Sits against the right edge, centred top to bottom.
-  const ox = box.x + box.w - pad - rw * k;
+  const ox = align === "right" ? box.x + box.w - pad - rw * k : box.x + (box.w - rw * k) / 2;
   const oy = box.y + (box.h - rh * k) / 2;
   const px = (p: RoutePoint) => ox + (p.x - minX) * k;
   const py = (p: RoutePoint) => oy + (p.y - minY) * k;
@@ -165,7 +206,7 @@ function drawRoute(
   g.lineJoin = "round";
   g.lineCap = "round";
   g.strokeStyle = m.palette.ink;
-  g.lineWidth = 3.4 * u;
+  g.lineWidth = 3.4 * u * weight;
   g.beginPath();
   route.forEach((p, i) => (i === 0 ? g.moveTo(px(p), py(p)) : g.lineTo(px(p), py(p))));
   g.stroke();
@@ -177,13 +218,13 @@ function drawRoute(
       // Cut the base line away first so the accent is not mixed with ink underneath.
       g.save();
       g.globalCompositeOperation = "destination-out";
-      g.lineWidth = 6 * u;
+      g.lineWidth = 6 * u * weight;
       g.beginPath();
       seg.forEach((p, i) => (i === 0 ? g.moveTo(px(p), py(p)) : g.lineTo(px(p), py(p))));
       g.stroke();
       g.restore();
       g.strokeStyle = m.palette.accent;
-      g.lineWidth = 6 * u;
+      g.lineWidth = 6 * u * weight;
       g.beginPath();
       seg.forEach((p, i) => (i === 0 ? g.moveTo(px(p), py(p)) : g.lineTo(px(p), py(p))));
       g.stroke();
@@ -196,19 +237,108 @@ function drawRoute(
   // Finish: solid dot. Start: open ring.
   g.fillStyle = m.palette.ink;
   g.beginPath();
-  g.arc(px(end), py(end), 8 * u, 0, Math.PI * 2);
+  g.arc(px(end), py(end), 8 * u * weight, 0, Math.PI * 2);
   g.fill();
   g.save();
   g.globalCompositeOperation = "destination-out";
   g.beginPath();
-  g.arc(px(start), py(start), 8 * u, 0, Math.PI * 2);
+  g.arc(px(start), py(start), 8 * u * weight, 0, Math.PI * 2);
   g.fill();
   g.restore();
   g.strokeStyle = m.palette.ink;
-  g.lineWidth = 3 * u;
+  g.lineWidth = 3 * u * weight;
   g.beginPath();
-  g.arc(px(start), py(start), 6.5 * u, 0, Math.PI * 2);
+  g.arc(px(start), py(start), 6.5 * u * weight, 0, Math.PI * 2);
   g.stroke();
+}
+
+/** One column of split rows: label, bar, time and, where the runner wrote one, a note. */
+function drawRows(
+  g: CanvasRenderingContext2D,
+  m: PosterModel,
+  u: number,
+  col: { x: number; w: number; top: number; rowH: number; from: number; to: number; labelW: number },
+  pace: { slow: number; fast: number },
+) {
+  const { ink, accent } = m.palette;
+  const { rowH } = col;
+  const fs = Math.min(rowH * 0.52, 12.5 * u);
+  const timeW = m.showTimes ? Math.max(48 * u, fs * 4.8) : 0;
+  const barX = col.x + col.labelW;
+  const barMax = col.w - col.labelW - timeW;
+  const barH = rowH * 0.5;
+  const colRight = col.x + col.w;
+  g.textAlign = "left";
+  for (let i = col.from; i < col.to; i++) {
+    const s = m.splits[i];
+    if (!s) continue;
+    const yc = col.top + (i - col.from + 0.5) * rowH;
+    const norm =
+      pace.slow - pace.fast < 0.5
+        ? 0.65
+        : Math.min(1, Math.max(0, (pace.slow - s.pace) / (pace.slow - pace.fast)));
+    const len = barMax * (0.26 + 0.74 * norm);
+    g.fillStyle = m.showFastest && i === m.fastest ? accent : ink;
+    g.textBaseline = "middle";
+    g.letterSpacing = "0px";
+    g.font = font(600, fs);
+    g.fillText(s.label, col.x, yc + fs * 0.06);
+
+    const note = (m.notes[i] ?? "").trim().toUpperCase();
+    const after = barX + len + 10 * u;
+    if (!note) {
+      drawBar(g, barX, yc, len, barH);
+    } else {
+      // A split with a note gets a taller bar, and the note is cut out of it.
+      const h = rowH * 0.84;
+      const padN = h * 0.42;
+      let ns = h * 0.6;
+      const room = len - padN * 2;
+      g.font = font(600, ns);
+      g.letterSpacing = `${0.05 * ns}px`;
+      let nw = g.measureText(note).width;
+      if (nw > room && nw * 0.78 <= room) {
+        ns *= room / nw;
+        g.font = font(600, ns);
+        g.letterSpacing = `${0.05 * ns}px`;
+        nw = g.measureText(note).width;
+      }
+      if (nw <= room + 0.5) {
+        drawBar(g, barX, yc, len, h, Math.max(len * 0.36, nw + padN * 2.4));
+        g.save();
+        g.globalCompositeOperation = "destination-out";
+        g.font = font(600, ns);
+        g.letterSpacing = `${0.05 * ns}px`;
+        g.fillText(note, barX + padN, yc + ns * 0.07);
+        g.restore();
+      } else {
+        // Too long for this bar: the note follows the time instead.
+        drawBar(g, barX, yc, len, h);
+        g.letterSpacing = "0px";
+        g.font = font(500, fs);
+        const tw = m.showTimes ? g.measureText(m.splitLabels[i] ?? "").width + 12 * u : 0;
+        const nx = after + tw;
+        let os = Math.min(ns, fs * 1.05);
+        g.font = font(600, os);
+        g.letterSpacing = `${0.05 * os}px`;
+        const ow = g.measureText(note).width;
+        const space = colRight - nx;
+        if (ow > space) {
+          os *= space / ow;
+          g.font = font(600, os);
+          g.letterSpacing = `${0.05 * os}px`;
+        }
+        g.fillText(note, nx, yc + os * 0.07);
+      }
+      g.letterSpacing = "0px";
+    }
+    if (m.showTimes) {
+      g.font = font(500, fs);
+      g.fillText(m.splitLabels[i] ?? "", after, yc + fs * 0.06);
+    }
+  }
+  g.textBaseline = "alphabetic";
+  g.fillStyle = ink;
 }
 
 function drawInk(g: CanvasRenderingContext2D, W: number, H: number, m: PosterModel) {
@@ -216,12 +346,12 @@ function drawInk(g: CanvasRenderingContext2D, W: number, H: number, m: PosterMod
   const mx = 92 * u;
   const innerW = W - mx * 2;
   const right = mx + innerW;
-  const { ink, accent } = m.palette;
+  const { ink } = m.palette;
+  const { top, bottom } = contentBounds(W, H, m.safe);
   g.fillStyle = ink;
   g.textBaseline = "alphabetic";
 
   // Title
-  const top = Math.max(96 * u, H * 0.068);
   const title = m.title.toUpperCase();
   let ts = 172 * u;
   g.font = font(900, ts);
@@ -239,68 +369,103 @@ function drawInk(g: CanvasRenderingContext2D, W: number, H: number, m: PosterMod
 
   // Vertical budget
   const hasRoute = !!m.route && m.route.length > 1;
+  const layout: PosterLayout = hasRoute ? m.layout : "splits";
+  const beside = hasRoute && layout === "splits";
   const n = m.splits.length;
-  const bottom = H - Math.max(84 * u, H * 0.058);
   const footerTop = bottom - 62 * u;
   const headerTop = titleBase + 34 * u;
-  const minHeader = hasRoute ? 215 * u : 112 * u;
+  const minHeader = beside ? 215 * u : 112 * u;
   const gap = 46 * u;
   const avail = footerTop - gap - (headerTop + minHeader + gap);
-  const rowH = n > 0 ? Math.min(30 * u, avail / n) : 0;
-  const extra = Math.max(0, avail - rowH * n);
-  const grow = hasRoute ? Math.min(extra, n > 0 ? 340 * u : extra) : Math.min(extra * 0.25, 50 * u);
-  const headerH = minHeader + grow;
-  const slack = extra - grow;
-  const rowsTop = headerTop + headerH + gap + slack * 0.4;
 
-  // Header: name and finish time, with the course beside them when there is one
+  let headerH = minHeader;
+  let rowH = 0;
+  let rowsTop = 0;
+  let cols = 1;
+  let routeBox: { x: number; y: number; w: number; h: number } | null = null;
+
+  if (layout === "splits") {
+    rowH = n > 0 ? Math.min(30 * u, avail / n) : 0;
+    const extra = Math.max(0, avail - rowH * n);
+    const grow = hasRoute ? Math.min(extra, n > 0 ? 340 * u : extra) : Math.min(extra * 0.25, 50 * u);
+    headerH = minHeader + grow;
+    rowsTop = headerTop + headerH + gap + (extra - grow) * 0.4;
+    if (hasRoute) routeBox = { x: mx + innerW * 0.5, y: headerTop, w: innerW * 0.5, h: headerH };
+  } else {
+    // The route gets its own band across the poster; the splits take the share below it.
+    const share = layout === "balanced" ? 0.58 : 0.33;
+    cols = layout === "route" ? 2 : 1;
+    let perCol = Math.ceil(n / cols);
+    const budget = n > 0 ? (avail - gap) * share : 0;
+    if (cols === 1 && n > 0 && budget / perCol < 12 * u) {
+      cols = 2;
+      perCol = Math.ceil(n / 2);
+    }
+    rowH = n > 0 ? Math.min((cols === 2 ? 24 : 30) * u, budget / perCol) : 0;
+    const routeH = avail - rowH * perCol - (n > 0 ? gap : 0);
+    routeBox = { x: mx, y: headerTop + headerH + gap, w: innerW, h: routeH };
+    rowsTop = routeBox.y + routeH + gap;
+  }
+
+  // Header: name, bib and finish time
   const nameSize = 44 * u;
-  const timeSize = (hasRoute ? 104 : 112) * u;
+  const timeSize = (beside ? 104 : 112) * u;
   g.font = font(500, nameSize);
   g.fillText(m.name, mx, headerTop + nameSize * 0.78);
+  if (m.bib) {
+    const bs = 17 * u;
+    const boxTop = headerTop + nameSize * 0.78 + 15 * u;
+    const boxH = 31 * u;
+    g.font = font(600, bs);
+    g.letterSpacing = `${0.12 * bs}px`;
+    const label = `BIB ${m.bib.toUpperCase()}`;
+    const lw = g.measureText(label).width;
+    g.lineWidth = 1.8 * u;
+    g.strokeStyle = ink;
+    g.strokeRect(mx + 0.9 * u, boxTop, lw + 20 * u, boxH);
+    g.textBaseline = "middle";
+    g.fillText(label, mx + 11 * u, boxTop + boxH / 2 + bs * 0.07);
+    g.textBaseline = "alphabetic";
+    g.letterSpacing = "0px";
+  }
   g.font = font(300, timeSize);
   g.letterSpacing = `${-0.03 * timeSize}px`;
-  if (hasRoute) {
+  if (beside) {
     g.fillText(m.time, mx - timeSize * 0.03, headerTop + headerH);
-    g.letterSpacing = "0px";
-    drawRoute(g, m, { x: mx + innerW * 0.5, y: headerTop, w: innerW * 0.5, h: headerH }, u);
-    g.fillStyle = ink;
   } else {
     g.textAlign = "right";
     g.fillText(m.time, right, headerTop + headerH);
     g.textAlign = "left";
-    g.letterSpacing = "0px";
+  }
+  g.letterSpacing = "0px";
+  if (routeBox) {
+    drawRoute(g, m, routeBox, u, beside ? "right" : "center", beside ? 1 : 1.35);
+    g.fillStyle = ink;
   }
 
   // Splits
   if (n > 0) {
-    const fs = Math.min(rowH * 0.52, 12.5 * u);
-    const barX = mx + 54 * u;
-    const barMax = innerW - 54 * u - (m.showTimes ? 60 * u : 0);
-    const barH = rowH * 0.5;
     const whole = m.splits.filter((s) => !s.partial);
     const ref = whole.length > 0 ? whole : m.splits;
-    const slow = Math.max(...ref.map((s) => s.pace));
-    const fast = Math.min(...ref.map((s) => s.pace));
-    m.splits.forEach((s, i) => {
-      const yc = rowsTop + (i + 0.5) * rowH;
-      const norm = slow - fast < 0.5 ? 0.65 : Math.min(1, Math.max(0, (slow - s.pace) / (slow - fast)));
-      const len = barMax * (0.26 + 0.74 * norm);
-      g.fillStyle = m.showFastest && i === m.fastest ? accent : ink;
-      g.font = font(600, fs);
-      g.textBaseline = "middle";
-      g.fillText(s.label, mx, yc + fs * 0.06);
-      drawBar(g, barX, yc, len, barH);
-      if (m.showTimes) {
-        g.font = font(500, fs);
-        g.fillText(m.splitLabels[i] ?? "", barX + len + 10 * u, yc + fs * 0.06);
-      }
-    });
-    g.textBaseline = "alphabetic";
-    g.fillStyle = ink;
+    const pace = {
+      slow: Math.max(...ref.map((s) => s.pace)),
+      fast: Math.min(...ref.map((s) => s.pace)),
+    };
+    if (cols === 1) {
+      drawRows(g, m, u, { x: mx, w: innerW, top: rowsTop, rowH, from: 0, to: n, labelW: 54 * u }, pace);
+    } else {
+      const colGap = 44 * u;
+      const cw = (innerW - colGap) / 2;
+      const half = Math.ceil(n / 2);
+      const labelW = 42 * u;
+      drawRows(g, m, u, { x: mx, w: cw, top: rowsTop, rowH, from: 0, to: half, labelW }, pace);
+      drawRows(g, m, u, { x: mx + cw + colGap, w: cw, top: rowsTop, rowH, from: half, to: n, labelW }, pace);
+    }
   }
 
   // Footer
+  g.fillStyle = ink;
+  g.textAlign = "left";
   g.fillRect(mx, footerTop, innerW, 1.6 * u);
   g.font = font(600, 13.5 * u);
   g.letterSpacing = `${0.7 * u}px`;

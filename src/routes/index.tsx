@@ -1,10 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Download, Share2, Upload } from "lucide-react";
+import { Download, Plus, Share2, Upload, X } from "lucide-react";
 
 import { loadPosterFonts, PosterCanvas } from "@/components/PosterCanvas";
 import { exampleTrack } from "@/lib/example-race";
-import { drawPoster, FORMATS, PALETTES, type PosterModel } from "@/lib/poster";
+import {
+  drawPoster,
+  FORMATS,
+  LAYOUTS,
+  PALETTES,
+  type PosterLayout,
+  type PosterModel,
+} from "@/lib/poster";
 import { parseRaceFile, projectRoute, RaceFileError, type Track } from "@/lib/race-file";
 import {
   computeSplits,
@@ -12,8 +19,11 @@ import {
   fastestIndex,
   formatClock,
   marathonScale,
+  MOMENT_MAX_LENGTH,
+  notesForSplits,
   parseClock,
   UNIT_METERS,
+  type Moment,
   type Sample,
   type Unit,
 } from "@/lib/splits";
@@ -75,13 +85,15 @@ function slug(text: string): string {
   );
 }
 
-function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
+const MOMENT_IDEAS = ["Water break", "Hit the wall", "Saw my family", "Kissed my husband", "Second wind"];
+const MAX_MOMENTS = 8;
+
+type Tab = "race" | "design" | "moments";
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="border-t border-border py-8">
-      <h2 className="mb-5 flex items-baseline gap-3 text-2xl font-medium tracking-tight">
-        <span className="text-sm font-semibold text-brand">{n}</span>
-        {title}
-      </h2>
+    <section className="border-t border-border py-6 first:border-t-0 first:pt-0">
+      <h2 className="mb-4 font-mono text-xs font-medium uppercase tracking-[0.14em] text-brand">{title}</h2>
       {children}
     </section>
   );
@@ -89,17 +101,14 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
 
 function FieldLabel({ htmlFor, children }: { htmlFor?: string; children: ReactNode }) {
   return (
-    <label
-      htmlFor={htmlFor}
-      className="mb-1 block text-xs font-medium uppercase tracking-[0.08em] text-muted-foreground"
-    >
+    <label htmlFor={htmlFor} className="mb-1.5 block text-sm font-medium text-muted-foreground">
       {children}
     </label>
   );
 }
 
 const inputClass =
-  "w-full border-0 border-b border-input bg-transparent px-0 py-2 text-lg text-foreground placeholder:text-muted-foreground/60 focus:border-foreground focus:outline-hidden";
+  "h-11 w-full rounded-md border border-border bg-card px-3 text-base text-foreground placeholder:text-muted-foreground/55 focus:border-brand focus:outline-hidden";
 
 function Choice<T extends string>({
   label,
@@ -113,7 +122,7 @@ function Choice<T extends string>({
   onChange: (v: T) => void;
 }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex flex-wrap gap-1 rounded-md bg-secondary p-1">
+    <div role="group" aria-label={label} className="inline-flex flex-wrap gap-1 rounded-full bg-secondary p-1">
       {options.map((o) => (
         <button
           key={o.value}
@@ -121,9 +130,9 @@ function Choice<T extends string>({
           aria-pressed={o.value === value}
           onClick={() => onChange(o.value)}
           className={cn(
-            "rounded-sm px-3.5 py-1.5 text-sm font-medium transition-colors",
+            "rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors",
             o.value === value
-              ? "bg-primary text-primary-foreground"
+              ? "bg-foreground text-background"
               : "text-muted-foreground hover:text-foreground",
           )}
         >
@@ -141,20 +150,67 @@ function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange:
       role="switch"
       aria-checked={on}
       onClick={() => onChange(!on)}
-      className="flex w-full items-center justify-between border-b border-border py-3 text-left text-base"
+      className="flex w-full items-center justify-between gap-4 py-2.5 text-left text-base"
     >
       <span>{label}</span>
-      <span className={cn("text-sm font-medium", on ? "text-foreground" : "text-muted-foreground")}>
-        {on ? "On" : "Off"}
+      <span
+        aria-hidden
+        className={cn(
+          "relative h-6 w-11 shrink-0 rounded-full transition-colors",
+          on ? "bg-brand" : "bg-accent",
+        )}
+      >
+        <span
+          className={cn(
+            "absolute top-1 size-4 rounded-full transition-all",
+            on ? "left-6 bg-brand-foreground" : "left-1 bg-muted-foreground",
+          )}
+        />
       </span>
     </button>
+  );
+}
+
+/** Small diagram of how a layout divides the poster between route and splits. */
+function LayoutIcon({ id }: { id: PosterLayout }) {
+  const line = (x: number, y: number, w: number) => (
+    <rect key={`${x}-${y}`} x={x} y={y} width={w} height="1.6" rx="0.8" fill="currentColor" />
+  );
+  const route = (d: string, w: number) => (
+    <path d={d} fill="none" stroke="currentColor" strokeWidth={w} strokeLinecap="round" strokeLinejoin="round" />
+  );
+  return (
+    <svg viewBox="0 0 36 48" className="h-16 w-12" aria-hidden>
+      <rect x="0.75" y="0.75" width="34.5" height="46.5" rx="2.5" fill="none" stroke="currentColor" strokeOpacity="0.45" strokeWidth="1.5" />
+      <rect x="5" y="5" width="18" height="4" fill="currentColor" />
+      {id === "splits" && (
+        <>
+          {route("M22 17 l3 -3 l3 2 l3 -2", 1.4)}
+          {[21, 25, 29, 33, 37, 41].map((y, i) => line(5, y, [22, 16, 25, 19, 13, 21][i] ?? 16))}
+        </>
+      )}
+      {id === "balanced" && (
+        <>
+          {route("M8 24 l5 -8 l6 5 l5 -6 l5 4", 1.7)}
+          {[30, 34, 38, 42].map((y, i) => line(5, y, [22, 16, 25, 19][i] ?? 16))}
+        </>
+      )}
+      {id === "route" && (
+        <>
+          {route("M7 30 l5 -13 l7 8 l6 -11 l5 7", 2)}
+          {[37, 41].flatMap((y, i) => [line(5, y, i ? 8 : 11), line(20, y, i ? 11 : 7)])}
+        </>
+      )}
+    </svg>
   );
 }
 
 function Index() {
   const example = useMemo(() => exampleTrack(), []);
   const fileInput = useRef<HTMLInputElement>(null);
+  const nextMomentId = useRef(1);
 
+  const [tab, setTab] = useState<Tab>("race");
   const [track, setTrack] = useState<Track | null>(null);
   const [fileName, setFileName] = useState("");
   const [fileError, setFileError] = useState("");
@@ -165,15 +221,18 @@ function Index() {
   const [headlineEdited, setHeadlineEdited] = useState(false);
   const [day, setDay] = useState("");
   const [name, setName] = useState("");
+  const [bib, setBib] = useState("");
   const [finish, setFinish] = useState("");
 
   const [unit, setUnit] = useState<Unit>("mi");
   const [paletteId, setPaletteId] = useState("blue-night");
   const [formatId, setFormatId] = useState("poster");
+  const [layout, setLayout] = useState<PosterLayout>("splits");
   const [showRoute, setShowRoute] = useState(true);
   const [distress, setDistress] = useState(true);
   const [showTimes, setShowTimes] = useState(true);
   const [showFastest, setShowFastest] = useState(true);
+  const [moments, setMoments] = useState<Moment[]>([]);
 
   const [busy, setBusy] = useState<"" | "download" | "share">("");
   const [notice, setNotice] = useState("");
@@ -204,8 +263,9 @@ function Index() {
     const dayText = day ? formatDay(day) : track ? "" : "Race Day";
 
     return {
-      title: headline.trim() || (track ? "Your Race" : "Your Race"),
+      title: headline.trim() || "Your Race",
       name: name.trim() || "Your Name",
+      bib: bib.trim().replace(/^#+\s*/, ""),
       time: seconds ? formatClock(seconds) : "–:––:––",
       footer: [raceText, dayText].filter(Boolean).join(" · "),
       footerSub: seconds ? `Avg pace ${formatClock(seconds / units)}/${unitName}` : "",
@@ -213,6 +273,9 @@ function Index() {
       splits,
       fastest,
       splitLabels: splits.map((s) => formatClock(s.partial ? s.seconds : s.pace)),
+      notes: notesForSplits(moments, unit, splits.length),
+      layout,
+      safe: format.safe,
       showTimes,
       showFastest,
       distress,
@@ -220,7 +283,7 @@ function Index() {
       fastestRange: fastest >= 0 ? [fastest * step, (fastest + 1) * step] : null,
       palette,
     };
-  }, [track, example, unit, finishSeconds, race, day, headline, name, showTimes, showFastest, distress, showRoute, palette]);
+  }, [track, example, unit, finishSeconds, race, day, headline, name, bib, moments, layout, format, showTimes, showFastest, distress, showRoute, palette]);
 
   async function addFile(file: File | undefined) {
     if (!file) return;
@@ -296,302 +359,503 @@ function Index() {
     }
   }
 
+  const unitWord = unit === "mi" ? "Mile" : "Kilometer";
+  const shown = moments.filter((m) => m.unit === unit);
+  const otherUnitCount = moments.length - shown.length;
+
+  function addMoment(text = "") {
+    if (shown.length >= MAX_MOMENTS || model.splits.length === 0) return;
+    const taken = new Set(shown.map((m) => m.split));
+    const middle = Math.floor(model.splits.length / 2);
+    let split = middle;
+    for (let k = 0; k < model.splits.length; k++) {
+      const candidate = (middle + k) % model.splits.length;
+      if (!taken.has(candidate)) {
+        split = candidate;
+        break;
+      }
+    }
+    setMoments((list) => [...list, { id: nextMomentId.current++, unit, split, text }]);
+  }
+
+  function changeMoment(id: number, patch: Partial<Pick<Moment, "split" | "text">>) {
+    setMoments((list) => list.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+  }
+
   const ready = !!track && model.splits.length > 0;
   const caption = track
     ? `${model.name} · ${model.title} · ${model.time}`
-    : "An example until you add your race file, your name, your race and your race day.";
+    : "An example until you add your race file.";
+  const status =
+    notice ||
+    (ready
+      ? "Your poster is ready."
+      : needsFinish
+        ? "Add your finish time and it's ready to download."
+        : "Add your race file and it's ready to download.");
+  const tabs: { id: Tab; label: string }[] = [
+    { id: "race", label: "Race" },
+    { id: "design", label: "Design" },
+    { id: "moments", label: shown.length > 0 ? `Moments · ${shown.length}` : "Moments" },
+  ];
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="flex h-16 items-center justify-center border-b border-border px-6">
-        <p className="font-display text-2xl tracking-tight">Splits Poster</p>
+      <header className="sticky top-0 z-20 grid h-14 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-background px-4 lg:px-6">
+        <p className="truncate font-display text-lg font-black uppercase tracking-tight">
+          Splits<span className="text-brand">/</span>Poster
+        </p>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={!ready || busy !== ""}
+            onClick={() => void onShare()}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-input px-4 text-sm font-medium transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Share2 className="size-4" aria-hidden />
+            <span className="sr-only sm:not-sr-only">{busy === "share" ? "Getting ready…" : "Share"}</span>
+          </button>
+          <button
+            type="button"
+            disabled={!ready || busy !== ""}
+            onClick={() => void onDownload()}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Download className="size-4" aria-hidden />
+            {busy === "download" ? "Making…" : "Download"}
+            <span className="hidden sm:inline">PNG</span>
+          </button>
+        </div>
       </header>
 
-      <main className="lg:grid lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
-        <div
-          className="flex flex-col items-center justify-center gap-4 px-5 py-6 transition-colors lg:sticky lg:top-0 lg:h-screen lg:px-10"
-          style={{ backgroundColor: `color-mix(in oklab, ${palette.bg} 22%, var(--background))` }}
+      <main className="lg:grid lg:grid-cols-[27rem_minmax(0,1fr)]">
+        <section
+          aria-label="Poster preview"
+          className="flex flex-col items-center justify-center gap-4 bg-stage px-4 py-6 transition-colors lg:sticky lg:top-14 lg:order-2 lg:h-[calc(100vh-3.5rem)] lg:px-10"
+          style={{
+            backgroundImage: `radial-gradient(ellipse at 50% 40%, color-mix(in oklab, ${palette.bg} 26%, transparent), transparent 70%)`,
+          }}
         >
           <PosterCanvas
             model={model}
             ratio={format.height / format.width}
             label={track ? `Your poster: ${caption}` : "An example splits poster"}
+            className="max-h-[68vh] lg:max-h-[calc(100vh-14rem)]"
           />
-          <p className="max-w-full text-center text-sm text-foreground/75">{caption}</p>
-        </div>
-
-        <div className="mx-auto w-full max-w-xl px-6 pb-16 pt-10 lg:border-l lg:border-border lg:px-12">
-          <h1 className="font-display text-5xl leading-[1.02] tracking-tight">{TITLE}</h1>
-          <p className="mb-8 mt-4 text-base text-muted-foreground">
-            Every mile or kilometre of your marathon and the route you ran, from your race file, set in
-            halftone on worn paper. Free to download and share.
-          </p>
-
-          <Step n={1} title="Your race file">
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragging(false);
-                void addFile(e.dataTransfer.files[0]);
-              }}
-              className={cn(
-                "flex flex-col items-center border border-dashed border-input bg-card px-6 py-9 text-center transition-colors",
-                dragging && "border-foreground bg-secondary",
-              )}
-            >
-              <Upload className="mb-3 size-6 text-brand" aria-hidden />
-              <p className="text-xl font-medium">
-                {fileName ? fileName : "Drop your race file here"}
-              </p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                GPX or TCX · or{" "}
-                <button
-                  type="button"
-                  onClick={() => fileInput.current?.click()}
-                  className="font-medium text-foreground underline underline-offset-2"
-                >
-                  {fileName ? "choose another file" : "choose the file"}
-                </button>
-              </p>
-              <input
-                ref={fileInput}
-                type="file"
-                accept=".gpx,.tcx,application/gpx+xml,application/xml,text/xml"
-                aria-label="Race file"
-                className="sr-only"
-                onChange={(e) => {
-                  void addFile(e.target.files?.[0]);
-                  e.target.value = "";
-                }}
-              />
-            </div>
-            {fileError && (
-              <p role="alert" className="mt-3 text-sm font-medium text-destructive">
-                {fileError}
-              </p>
-            )}
-            {track && !track.hasRoute && (
-              <p className="mt-3 text-sm text-muted-foreground">
-                This file has no GPS in it, so the poster shows your splits without the route.
-              </p>
-            )}
-            {needsFinish && (
-              <p className="mt-3 text-sm text-muted-foreground">
-                This file has the route but no timing. Add your finish time in step 4 and the splits are
-                spread evenly.
-              </p>
-            )}
-            <details className="mt-4 text-sm">
-              <summary className="cursor-pointer font-medium underline underline-offset-2">
-                Where do I find it?
-              </summary>
-              <dl className="mt-3 space-y-2 text-muted-foreground">
-                {[
-                  ["Garmin Connect", "On connect.garmin.com, open the activity, then the gear menu → Export to GPX."],
-                  ["COROS", "In the app, open the activity, then ⋯ → Export Data → GPX."],
-                  ["Strava", "On strava.com (the app can't do it), open your race, then ⋯ → Export GPX."],
-                  ["Polar Flow", "Open the session, then ⋯ → Export session → GPX or TCX."],
-                  ["Apple Watch", "Apple's apps don't export one. If your runs go to Strava, export it from there."],
-                ].map(([k, v]) => (
-                  <div key={k}>
-                    <dt className="inline font-medium text-foreground">{k} </dt>
-                    <dd className="inline">{v}</dd>
-                  </div>
-                ))}
-              </dl>
-            </details>
-            <p className="mt-4 text-xs text-muted-foreground">
-              Your file stays on your device. It is read in your browser and never uploaded.
-            </p>
-          </Step>
-
-          <Step n={2} title="Your race">
-            <div className="space-y-5">
-              <div>
-                <FieldLabel htmlFor="race">Race</FieldLabel>
-                <input
-                  id="race"
-                  list="races"
-                  value={race}
-                  placeholder="Berlin Marathon"
-                  onChange={(e) => {
-                    setRace(e.target.value);
-                    if (!headlineEdited) setHeadline(headlineFrom(e.target.value));
-                  }}
-                  className={inputClass}
-                />
-                <datalist id="races">
-                  {RACES.map((r) => (
-                    <option key={r} value={r} />
-                  ))}
-                </datalist>
-              </div>
-              <div>
-                <FieldLabel htmlFor="headline">Headline on the poster</FieldLabel>
-                <input
-                  id="headline"
-                  value={headline}
-                  placeholder="Berlin"
-                  maxLength={28}
-                  onChange={(e) => {
-                    setHeadline(e.target.value);
-                    setHeadlineEdited(e.target.value.trim() !== "");
-                  }}
-                  className={inputClass}
-                />
-              </div>
-              <div className="max-w-56">
-                <FieldLabel htmlFor="day">Race day</FieldLabel>
-                <input
-                  id="day"
-                  type="date"
-                  value={day}
-                  onChange={(e) => setDay(e.target.value)}
-                  className={inputClass}
-                />
-              </div>
-            </div>
-          </Step>
-
-          <Step n={3} title="Your name">
-            <FieldLabel htmlFor="name">As it goes on the poster</FieldLabel>
-            <input
-              id="name"
-              value={name}
-              maxLength={40}
-              autoComplete="name"
-              onChange={(e) => setName(e.target.value)}
-              className={inputClass}
-            />
-          </Step>
-
-          <Step n={4} title="Your time">
-            <p className="mb-4 text-sm text-muted-foreground">
-              {needsFinish
-                ? "Your file has no timing, so we need your finish time."
-                : "We take your time from your file. Your chip time can go over it."}
-            </p>
-            <div className="max-w-56">
-              <FieldLabel htmlFor="finish">
-                {needsFinish ? "Finish time" : "Chip time (optional)"}
-              </FieldLabel>
-              <input
-                id="finish"
-                value={finish}
-                inputMode="numeric"
-                placeholder="3:28:14"
-                aria-invalid={finishInvalid}
-                onChange={(e) => setFinish(e.target.value)}
-                className={inputClass}
-              />
-            </div>
-            {finishInvalid && (
-              <p className="mt-2 text-sm font-medium text-destructive">
-                Write it as hours:minutes:seconds, like 3:28:14.
-              </p>
-            )}
-          </Step>
-
-          <Step n={5} title="Your design">
-            <div className="space-y-6">
-              <div>
-                <FieldLabel>Distance</FieldLabel>
-                <Choice
-                  label="Distance unit"
-                  value={unit}
-                  onChange={setUnit}
-                  options={[
-                    { value: "mi", label: "Miles" },
-                    { value: "km", label: "Kilometers" },
-                  ]}
-                />
-              </div>
-              <div>
-                <FieldLabel>Color · {palette.name}</FieldLabel>
-                {(["dark", "light"] as const).map((tone) => (
-                  <div key={tone} className="mt-2 flex items-center gap-3">
-                    <span className="w-10 text-sm capitalize text-muted-foreground">{tone}</span>
-                    <div className="flex flex-wrap gap-2">
-                      {PALETTES.filter((p) => p.tone === tone).map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          aria-label={p.name}
-                          aria-pressed={p.id === paletteId}
-                          title={p.name}
-                          onClick={() => setPaletteId(p.id)}
-                          className={cn(
-                            "size-9 rounded-full border border-border ring-offset-2 ring-offset-background transition-shadow",
-                            p.id === paletteId && "ring-2 ring-foreground",
-                          )}
-                          style={{
-                            background: `linear-gradient(135deg, ${p.bg} 0 62%, ${p.ink} 62% 82%, ${p.accent} 82%)`,
-                          }}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div>
-                <Toggle label="Route" on={showRoute} onChange={setShowRoute} />
-                <Toggle label="Distress" on={distress} onChange={setDistress} />
-                <Toggle label="Split times" on={showTimes} onChange={setShowTimes} />
-                <Toggle
-                  label={unit === "mi" ? "Fastest mile" : "Fastest kilometer"}
-                  on={showFastest}
-                  onChange={setShowFastest}
-                />
-              </div>
-            </div>
-          </Step>
-
-          <Step n={6} title="Download and share">
-            <FieldLabel>Shape</FieldLabel>
+          <div className="flex flex-col items-center gap-2">
             <Choice
               label="Shape"
               value={format.id}
               onChange={setFormatId}
               options={FORMATS.map((f) => ({ value: f.id, label: f.label }))}
             />
-            <p className="mt-2 text-sm text-muted-foreground">
-              PNG, {format.width} × {format.height} pixels.
+            <p className="text-center font-mono text-xs text-muted-foreground">
+              PNG · {format.width} × {format.height} px
+              {format.safe ? " · top and bottom kept clear for Instagram's buttons" : ""}
             </p>
-            <div className="mt-6 grid gap-3 sm:grid-cols-2">
-              <button
-                type="button"
-                disabled={!ready || busy !== ""}
-                onClick={() => void onDownload()}
-                className="inline-flex h-13 items-center justify-center gap-2 rounded-md bg-primary px-5 text-base font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <Download className="size-4" aria-hidden />
-                {busy === "download" ? "Making your PNG…" : "Download PNG"}
-              </button>
-              <button
-                type="button"
-                disabled={!ready || busy !== ""}
-                onClick={() => void onShare()}
-                className="inline-flex h-13 items-center justify-center gap-2 rounded-md border border-foreground px-5 text-base font-medium transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <Share2 className="size-4" aria-hidden />
-                {busy === "share" ? "Getting it ready…" : "Share"}
-              </button>
-            </div>
-            <p role="status" className="mt-4 text-sm text-muted-foreground">
-              {notice ||
-                (ready
-                  ? "Your poster is ready."
-                  : needsFinish
-                    ? "Add your finish time and it's ready to download."
-                    : "Add your race file and it's ready to download.")}
+            <p role="status" className="text-center text-sm text-foreground/85">
+              {status}
             </p>
-          </Step>
-        </div>
+          </div>
+        </section>
+
+        <section className="border-border lg:order-1 lg:h-[calc(100vh-3.5rem)] lg:overflow-y-auto lg:border-r">
+          <div className="px-5 pb-5 pt-7 lg:px-7">
+            <h1 className="font-display text-3xl font-black uppercase leading-[0.95] tracking-tight">
+              {TITLE}
+            </h1>
+            <p className="mt-3 text-sm text-muted-foreground">
+              Your race file becomes a poster of every mile or kilometer and the route you ran. Free to
+              download and share.
+            </p>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Poster settings"
+            className="sticky top-14 z-10 grid grid-cols-3 border-y border-border bg-background lg:top-0"
+          >
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                id={`tab-${t.id}`}
+                aria-selected={tab === t.id}
+                aria-controls={`panel-${t.id}`}
+                onClick={() => setTab(t.id)}
+                className={cn(
+                  "border-b-2 px-2 py-3 font-mono text-xs font-medium uppercase tracking-[0.12em] transition-colors",
+                  tab === t.id
+                    ? "border-brand text-foreground"
+                    : "border-transparent text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <div
+            role="tabpanel"
+            id={`panel-${tab}`}
+            aria-labelledby={`tab-${tab}`}
+            className="px-5 pb-16 pt-6 lg:px-7"
+          >
+            {tab === "race" && (
+              <>
+                <Group title="Race file">
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDragging(true);
+                    }}
+                    onDragLeave={() => setDragging(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setDragging(false);
+                      void addFile(e.dataTransfer.files[0]);
+                    }}
+                    className={cn(
+                      "grid grid-cols-[auto_minmax(0,1fr)] items-center gap-4 rounded-lg border border-dashed border-input bg-card p-4 transition-colors",
+                      dragging && "border-brand bg-secondary",
+                    )}
+                  >
+                    <span className="flex size-11 items-center justify-center rounded-full bg-brand text-brand-foreground">
+                      <Upload className="size-5" aria-hidden />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-base font-medium">
+                        {fileName ? fileName : "Drop your race file here"}
+                      </p>
+                      <p className="text-sm text-muted-foreground">
+                        GPX or TCX · or{" "}
+                        <button
+                          type="button"
+                          onClick={() => fileInput.current?.click()}
+                          className="font-medium text-foreground underline underline-offset-2"
+                        >
+                          {fileName ? "choose another file" : "choose the file"}
+                        </button>
+                      </p>
+                    </div>
+                    <input
+                      ref={fileInput}
+                      type="file"
+                      accept=".gpx,.tcx,application/gpx+xml,application/xml,text/xml"
+                      aria-label="Race file"
+                      className="sr-only"
+                      onChange={(e) => {
+                        void addFile(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
+                    />
+                  </div>
+                  {fileError && (
+                    <p role="alert" className="mt-3 text-sm font-medium text-destructive">
+                      {fileError}
+                    </p>
+                  )}
+                  {track && !track.hasRoute && (
+                    <p className="mt-3 text-sm text-muted-foreground">
+                      This file has no GPS in it, so the poster shows your splits without the route.
+                    </p>
+                  )}
+                  {needsFinish && (
+                    <p className="mt-3 text-sm text-muted-foreground">
+                      This file has the route but no timing. Add your finish time below and the splits are
+                      spread evenly.
+                    </p>
+                  )}
+                  <details className="mt-4 text-sm">
+                    <summary className="cursor-pointer font-medium underline underline-offset-2">
+                      Where do I find it?
+                    </summary>
+                    <dl className="mt-3 space-y-2 text-muted-foreground">
+                      {[
+                        ["Garmin Connect", "On connect.garmin.com, open the activity, then the gear menu → Export to GPX."],
+                        ["COROS", "In the app, open the activity, then ⋯ → Export Data → GPX."],
+                        ["Strava", "On strava.com (the app can't do it), open your race, then ⋯ → Export GPX."],
+                        ["Polar Flow", "Open the session, then ⋯ → Export session → GPX or TCX."],
+                        ["Apple Watch", "Apple's apps don't export one. If your runs go to Strava, export it from there."],
+                      ].map(([k, v]) => (
+                        <div key={k}>
+                          <dt className="inline font-medium text-foreground">{k} </dt>
+                          <dd className="inline">{v}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </details>
+                  <p className="mt-4 text-xs text-muted-foreground">
+                    Your file stays on your device. It is read in your browser and never uploaded.
+                  </p>
+                </Group>
+
+                <Group title="The race">
+                  <div className="space-y-4">
+                    <div>
+                      <FieldLabel htmlFor="race">Race</FieldLabel>
+                      <input
+                        id="race"
+                        list="races"
+                        value={race}
+                        placeholder="Berlin Marathon"
+                        onChange={(e) => {
+                          setRace(e.target.value);
+                          if (!headlineEdited) setHeadline(headlineFrom(e.target.value));
+                        }}
+                        className={inputClass}
+                      />
+                      <datalist id="races">
+                        {RACES.map((r) => (
+                          <option key={r} value={r} />
+                        ))}
+                      </datalist>
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div>
+                        <FieldLabel htmlFor="headline">Headline on the poster</FieldLabel>
+                        <input
+                          id="headline"
+                          value={headline}
+                          placeholder="Berlin"
+                          maxLength={28}
+                          onChange={(e) => {
+                            setHeadline(e.target.value);
+                            setHeadlineEdited(e.target.value.trim() !== "");
+                          }}
+                          className={inputClass}
+                        />
+                      </div>
+                      <div>
+                        <FieldLabel htmlFor="day">Race day</FieldLabel>
+                        <input
+                          id="day"
+                          type="date"
+                          value={day}
+                          onChange={(e) => setDay(e.target.value)}
+                          className={inputClass}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </Group>
+
+                <Group title="The runner">
+                  <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_8.5rem]">
+                    <div>
+                      <FieldLabel htmlFor="name">Name on the poster</FieldLabel>
+                      <input
+                        id="name"
+                        value={name}
+                        maxLength={40}
+                        autoComplete="name"
+                        onChange={(e) => setName(e.target.value)}
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel htmlFor="bib">Bib number (optional)</FieldLabel>
+                      <input
+                        id="bib"
+                        value={bib}
+                        maxLength={8}
+                        placeholder="4127"
+                        autoComplete="off"
+                        onChange={(e) => setBib(e.target.value)}
+                        className={inputClass}
+                      />
+                    </div>
+                  </div>
+                  <div className="mt-4 max-w-56">
+                    <FieldLabel htmlFor="finish">
+                      {needsFinish ? "Finish time" : "Chip time (optional)"}
+                    </FieldLabel>
+                    <input
+                      id="finish"
+                      value={finish}
+                      inputMode="numeric"
+                      placeholder="3:28:14"
+                      aria-invalid={finishInvalid}
+                      onChange={(e) => setFinish(e.target.value)}
+                      className={inputClass}
+                    />
+                  </div>
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    {needsFinish
+                      ? "Your file has no timing, so we need your finish time."
+                      : "We take your time from your file. Your chip time can go over it."}
+                  </p>
+                  {finishInvalid && (
+                    <p className="mt-2 text-sm font-medium text-destructive">
+                      Write it as hours:minutes:seconds, like 3:28:14.
+                    </p>
+                  )}
+                </Group>
+              </>
+            )}
+
+            {tab === "design" && (
+              <>
+                <Group title="Layout">
+                  <div role="group" aria-label="Layout" className="grid grid-cols-3 gap-2">
+                    {LAYOUTS.map((l) => (
+                      <button
+                        key={l.id}
+                        type="button"
+                        aria-pressed={layout === l.id}
+                        title={l.hint}
+                        onClick={() => setLayout(l.id)}
+                        className={cn(
+                          "flex flex-col items-center gap-2 rounded-lg border px-2 py-3 text-sm font-medium transition-colors",
+                          layout === l.id
+                            ? "border-brand bg-card text-foreground"
+                            : "border-border text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <LayoutIcon id={l.id} />
+                        {l.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-3 text-sm text-muted-foreground">
+                    {LAYOUTS.find((l) => l.id === layout)?.hint}.
+                    {!model.route && " Layouts need the route, which is off or missing from your file."}
+                  </p>
+                </Group>
+
+                <Group title="Distance">
+                  <Choice
+                    label="Distance unit"
+                    value={unit}
+                    onChange={setUnit}
+                    options={[
+                      { value: "mi", label: "Miles" },
+                      { value: "km", label: "Kilometers" },
+                    ]}
+                  />
+                </Group>
+
+                <Group title={`Color · ${palette.name}`}>
+                  <div className="flex flex-wrap gap-2.5">
+                    {PALETTES.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        aria-label={p.name}
+                        aria-pressed={p.id === paletteId}
+                        title={p.name}
+                        onClick={() => setPaletteId(p.id)}
+                        className={cn(
+                          "size-10 rounded-md border border-border ring-offset-2 ring-offset-background transition-shadow",
+                          p.id === paletteId && "ring-2 ring-brand",
+                        )}
+                        style={{
+                          background: `linear-gradient(135deg, ${p.bg} 0 62%, ${p.ink} 62% 82%, ${p.accent} 82%)`,
+                        }}
+                      />
+                    ))}
+                  </div>
+                </Group>
+
+                <Group title="Details">
+                  <div className="divide-y divide-border">
+                    <Toggle label="Route" on={showRoute} onChange={setShowRoute} />
+                    <Toggle label="Worn print texture" on={distress} onChange={setDistress} />
+                    <Toggle label="Split times" on={showTimes} onChange={setShowTimes} />
+                    <Toggle
+                      label={unit === "mi" ? "Highlight fastest mile" : "Highlight fastest kilometer"}
+                      on={showFastest}
+                      onChange={setShowFastest}
+                    />
+                  </div>
+                </Group>
+              </>
+            )}
+
+            {tab === "moments" && (
+              <Group title="Moments on your splits">
+                <p className="mb-4 text-sm text-muted-foreground">
+                  Write a few words on the {unitWord.toLowerCase()}s where something happened. They are
+                  printed on that {unitWord.toLowerCase()}'s bar.
+                </p>
+
+                {shown.length > 0 && (
+                  <ul className="mb-4 space-y-2">
+                    {shown.map((m) => (
+                      <li key={m.id} className="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] items-center gap-2">
+                        <select
+                          aria-label={unitWord}
+                          value={m.split}
+                          onChange={(e) => changeMoment(m.id, { split: Number(e.target.value) })}
+                          className={cn(inputClass, "px-2")}
+                        >
+                          {model.splits.map((s, i) => (
+                            <option key={s.label} value={i}>
+                              {unit === "mi" ? "Mile" : "Km"} {s.label}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          aria-label={`What happened at ${unitWord.toLowerCase()} ${model.splits[m.split]?.label ?? ""}`}
+                          value={m.text}
+                          maxLength={MOMENT_MAX_LENGTH}
+                          placeholder="What happened?"
+                          onChange={(e) => changeMoment(m.id, { text: e.target.value })}
+                          className={inputClass}
+                        />
+                        <button
+                          type="button"
+                          aria-label="Remove this moment"
+                          onClick={() => setMoments((list) => list.filter((x) => x.id !== m.id))}
+                          className="flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                        >
+                          <X className="size-4" aria-hidden />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {shown.length < MAX_MOMENTS ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => addMoment()}
+                      className="inline-flex h-11 items-center gap-2 rounded-full border border-input px-4 text-sm font-medium transition-colors hover:bg-secondary"
+                    >
+                      <Plus className="size-4" aria-hidden />
+                      Add a moment
+                    </button>
+                    <p className="mb-2 mt-6 text-sm text-muted-foreground">Or start from one of these:</p>
+                    <div className="flex flex-wrap gap-2">
+                      {MOMENT_IDEAS.map((idea) => (
+                        <button
+                          key={idea}
+                          type="button"
+                          onClick={() => addMoment(idea)}
+                          className="rounded-full bg-secondary px-3 py-1.5 text-sm text-foreground/90 transition-colors hover:bg-accent"
+                        >
+                          {idea}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    That's {MAX_MOMENTS} moments, the most that fit. Remove one to add another.
+                  </p>
+                )}
+
+                <p className="mt-6 text-xs text-muted-foreground">
+                  Up to {MOMENT_MAX_LENGTH} letters each. A long note on a short bar is printed beside it.
+                  {otherUnitCount > 0 &&
+                    ` Your ${otherUnitCount} ${unit === "mi" ? "kilometer" : "mile"} moment${otherUnitCount === 1 ? " is" : "s are"} kept and come back when you switch.`}
+                </p>
+              </Group>
+            )}
+          </div>
+        </section>
       </main>
     </div>
   );

@@ -116,3 +116,21 @@ export function parseClock(text: string): number | null {
   if (parts.length === 3) return b < 60 && c < 60 ? a * 3600 + b * 60 + c : null;
   return b < 60 ? a * 60 + b : null;
 }
+
+/** A runner's note on one split, such as "Water break" on mile 18. */
+export type Moment = { id: number; unit: Unit; split: number; text: string };
+
+export const MOMENT_MAX_LENGTH = 24;
+
+/**
+ * One note per split for the unit on the poster. Notes written against miles stay
+ * with miles and do not move onto kilometres, because the numbers mean different places.
+ */
+export function notesForSplits(moments: Moment[], unit: Unit, count: number): string[] {
+  const notes = Array.from({ length: count }, () => "");
+  for (const m of moments) {
+    const text = m.text.trim().slice(0, MOMENT_MAX_LENGTH);
+    if (m.unit === unit && m.split >= 0 && m.split < count && text) notes[m.split] = text;
+  }
+  return notes;
+}

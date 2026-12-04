@@ -61,3 +61,53 @@ describe("marathon splits", () => {
     expect(parseClock("3:75:00")).toBeNull();
   });
 });
+
+import { notesForSplits } from "@/lib/splits";
+import { contentBounds, FORMATS } from "@/lib/poster";
+
+describe("notes on splits", () => {
+  it("puts a note on the split it was written for", () => {
+    const notes = notesForSplits([{ id: 1, unit: "mi", split: 17, text: " Water break " }], "mi", 27);
+    expect(notes).toHaveLength(27);
+    expect(notes[17]).toBe("Water break");
+    expect(notes.filter(Boolean)).toHaveLength(1);
+  });
+
+  it("keeps mile notes off the kilometre poster", () => {
+    const moments = [
+      { id: 1, unit: "mi" as const, split: 17, text: "Water break" },
+      { id: 2, unit: "km" as const, split: 30, text: "Kissed my husband" },
+    ];
+    const km = notesForSplits(moments, "km", 43);
+    expect(km[17]).toBe("");
+    expect(km[30]).toBe("Kissed my husband");
+  });
+
+  it("ignores empty notes and splits that are not on the poster", () => {
+    const notes = notesForSplits(
+      [
+        { id: 1, unit: "mi", split: 3, text: "   " },
+        { id: 2, unit: "mi", split: 40, text: "Too far" },
+      ],
+      "mi",
+      27,
+    );
+    expect(notes.every((n) => n === "")).toBe(true);
+  });
+});
+
+describe("story safe areas", () => {
+  it("keeps the top 14% and bottom 18% of a story clear", () => {
+    const story = FORMATS.find((f) => f.id === "story");
+    expect(story?.safe).toEqual({ top: 0.14, bottom: 0.18 });
+    const { top, bottom } = contentBounds(2160, 3840, story?.safe);
+    expect(top).toBeGreaterThanOrEqual(3840 * 0.14);
+    expect(bottom).toBeLessThanOrEqual(3840 * 0.82 + 1e-6);
+  });
+
+  it("leaves the poster and post shapes with their normal margins", () => {
+    const { top, bottom } = contentBounds(3000, 4000);
+    expect(top).toBeCloseTo(288, 5);
+    expect(bottom).toBeCloseTo(3748, 5);
+  });
+});
